@@ -2,7 +2,7 @@
 
 在 IntelliJ IDEA 里写 Java 时，输入 `//` 就能接着打中文注释。光标回到代码里，微软拼音自动切回英文。
 
-[**下载 CaretIME-1.1.2.zip**](https://github.com/fan389569/caret-ime/releases/download/v1.1.2/CaretIME-1.1.2.zip) · [版本记录](https://github.com/fan389569/caret-ime/releases) · [English](README.en.md)
+[**下载 CaretIME-1.1.2.zip**](https://github.com/fan389569/caret-ime/releases/download/v1.1.2/CaretIME-1.1.2.zip) · [版本记录](https://github.com/fan389569/caret-ime/releases) · [English](README.en.md) · [VS Code 版](https://github.com/fan389569/caret-ime-vscode)
 
 适用环境为 **Windows 11、IntelliJ IDEA 2025.2、微软拼音**。插件切换的是当前输入法的中英文模式，无需额外添加英文键盘。
 

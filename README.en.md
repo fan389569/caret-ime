@@ -2,7 +2,7 @@
 
 Type `//` in IntelliJ IDEA and start a comment in Chinese. Move back to a variable name and Microsoft Pinyin switches to English.
 
-[**Download CaretIME-1.1.2.zip**](https://github.com/fan389569/caret-ime/releases/download/v1.1.2/CaretIME-1.1.2.zip) · [Releases](https://github.com/fan389569/caret-ime/releases) · [中文](README.md)
+[**Download CaretIME-1.1.2.zip**](https://github.com/fan389569/caret-ime/releases/download/v1.1.2/CaretIME-1.1.2.zip) · [Releases](https://github.com/fan389569/caret-ime/releases) · [中文](README.md) · [VS Code version](https://github.com/fan389569/caret-ime-vscode)
 
 Designed for **Windows 11, IntelliJ IDEA 2025.2 and Microsoft Pinyin**. The plugin switches modes within the current IME. You do not need a separate English keyboard layout.
 
