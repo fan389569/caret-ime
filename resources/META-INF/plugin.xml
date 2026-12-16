@@ -26,9 +26,13 @@
         Other platforms and input methods are untested.
     ]]></description>
 
-    <version>1.1.0</version>
+    <version>1.1.2</version>
 
     <change-notes><![CDATA[
+        <b>1.1.2</b>
+        <ul><li>Removed source line content from caret diagnostics.</li></ul>
+        <b>1.1.1</b>
+        <ul><li>Check editor focus and the Windows foreground window before sending keys. Cancel pending retries on focus loss.</li></ul>
         <b>1.1.0</b>
         <ul>
             <li>String literals now count as Chinese context: a literal that already contains Chinese, or a freshly typed empty <code>""</code> with the caret between the quotes, switches to Chinese. ASCII-only literals such as <code>"userId"</code> are still treated as code.</li>

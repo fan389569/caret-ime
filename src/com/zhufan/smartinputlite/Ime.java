@@ -7,6 +7,7 @@ import com.sun.jna.win32.StdCallLibrary;
 import com.sun.jna.win32.W32APIOptions;
 
 import javax.swing.Timer;
+import java.util.function.BooleanSupplier;
 import java.awt.KeyboardFocusManager;
 import java.awt.Window;
 
@@ -31,7 +32,6 @@ final class Ime {
         Pointer GetFocus();
         int GetClassName(Pointer hwnd, char[] buf, int max);
         int GetWindowText(Pointer hwnd, char[] buf, int max);
-        void keybd_event(byte vk, byte scan, int flags, Pointer extra);
     }
 
     interface Imm32 extends StdCallLibrary {
@@ -44,10 +44,6 @@ final class Ime {
     private static final byte VK_SHIFT = 0x10;
     private static final byte VK_CONTROL = 0x11;
     private static final byte VK_SPACE = 0x20;
-    private static final int KEYEVENTF_KEYUP = 0x0002;
-    /** 垫键：注入切换键前先发一个完整的 F24 按下/抬起，打断 IDEA 的双击修饰键检测。 */
-    private static final byte VK_F24 = (byte) 0x87;
-
     /** 切换机制，按顺序降级。Shift 是微软拼音默认的中英切换键。 */
     private static final String[] MECHS = {"Shift键", "Ctrl+Space"};
     /** 所有机制都失败后，隔这么久再从头试一遍 —— 否则一次瞬时失败会让插件整个会话失效。 */
@@ -135,8 +131,8 @@ final class Ime {
     }
 
     /** chinese=true 切中文模式；false 切英文模式（英文标点）。 */
-    static void setChinese(boolean chinese) {
-        if (broken) return;
+    static void setChinese(boolean chinese, BooleanSupplier allowed) {
+        if (broken || !allowed.getAsBoolean()) return;
         try {
             long now = System.currentTimeMillis();
             boolean cur;
@@ -163,14 +159,18 @@ final class Ime {
                 mech = 0;
             }
 
-            tapKey(mech == 0 ? new byte[]{VK_SHIFT} : new byte[]{VK_CONTROL, VK_SPACE});
+            byte[] keys = mech == 0 ? new byte[]{VK_SHIFT} : new byte[]{VK_CONTROL, VK_SPACE};
+            if (!FocusGuard.send(allowed, keys)) {
+                shutdown();
+                return;
+            }
             assumedState = chinese;
             assumedUntil = now + SETTLE_MS;
             enforced = chinese;
             enforcedAt = now;
             LOG.info("Caret IME: [" + MECHS[mech] + "] "
                     + (cur ? "中" : "英") + " -> " + (chinese ? "中" : "英") + " | " + how);
-            scheduleVerify(0);
+            scheduleVerify(0, allowed);
         } catch (UnsatisfiedLinkError | NoClassDefFoundError e) {
             broken = true;
             LOG.warn("Caret IME: JNA/IMM32 不可用，插件停用", e);
@@ -188,12 +188,16 @@ final class Ime {
      *      降级、最后「所有机制均无效」。
      *   2. 每次切换都重置计时器，只有最后一次的验证算数。
      */
-    private static void scheduleVerify(int round) {
+    private static void scheduleVerify(int round, BooleanSupplier allowed) {
         if (verifyTimer != null) verifyTimer.stop();
         Timer t = new Timer(350, e -> {
             ((Timer) e.getSource()).stop();
+            if (verifyTimer != e.getSource()) return;
             verifyTimer = null;
-            if (desired == null) return;
+            if (desired == null || !allowed.getAsBoolean()) {
+                shutdown();
+                return;
+            }
             Ctx ctx = findContext();
             if (ctx == null) return;
             boolean ok;
@@ -211,7 +215,7 @@ final class Ime {
                 return;
             }
             if (round < 1) {
-                scheduleVerify(round + 1);
+                scheduleVerify(round + 1, allowed);
                 return;
             }
             LOG.warn("Caret IME: [" + MECHS[mech] + "] 没生效");
@@ -221,7 +225,7 @@ final class Ime {
             mech++;
             if (mech < MECHS.length) {
                 LOG.info("Caret IME: 降级为 [" + MECHS[mech] + "]");
-                setChinese(desired);
+                setChinese(desired, allowed);
             } else {
                 mechRetryAfter = System.currentTimeMillis() + MECH_COOLDOWN_MS;
                 LOG.warn("Caret IME: 所有切换机制均无效，" + MECH_COOLDOWN_MS / 1000 + " 秒后自动重试");
@@ -230,26 +234,6 @@ final class Ime {
         t.setRepeats(false);
         verifyTimer = t;
         t.start();
-    }
-
-    /**
-     * 模拟按下一组键（依次按下，再逆序松开）。
-     *
-     * 注入前先垫一个完整的 F24 按下/抬起，用来打断 IDEA 的"双击修饰键"检测。
-     * 依据（IDEA 2025.2.2 反编译 ModifierKeyDoubleClickHandler$MyDispatcher.dispatch）：
-     *   1. 收到非修饰键 -> ourOtherKeyWasPressed.set(true); resetState(); 双击计数清零；
-     *   2. 随后 100ms 内按下的修饰键 -> resetState(); return false; 整个被忽略。
-     * 两条路径互为备份：即使调度抖动让 F24 和 Shift 间隔超过 100ms，第 1 条仍生效。
-     * 不垫的话，拖选时快速穿越注释边界连发的 Shift 会被判成双击 Shift，弹出 Search Everywhere。
-     * 输入法切换在 TSF 层已完成，与 IDEA 是否看到这个 Shift 无关，所以垫键不影响切换本身。
-     */
-    private static void tapKey(byte[] vks) {
-        User32.INSTANCE.keybd_event(VK_F24, (byte) 0, 0, null);
-        User32.INSTANCE.keybd_event(VK_F24, (byte) 0, KEYEVENTF_KEYUP, null);
-        for (byte vk : vks) User32.INSTANCE.keybd_event(vk, (byte) 0, 0, null);
-        for (int i = vks.length - 1; i >= 0; i--) {
-            User32.INSTANCE.keybd_event(vks[i], (byte) 0, KEYEVENTF_KEYUP, null);
-        }
     }
 
     /** 依次尝试几种 HWND 拿法，返回第一个能拿到 IMC 的。 */

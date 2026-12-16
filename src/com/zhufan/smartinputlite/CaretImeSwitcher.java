@@ -33,6 +33,8 @@ import org.jetbrains.annotations.NotNull;
 
 import javax.swing.Timer;
 import java.awt.Color;
+import java.awt.event.FocusAdapter;
+import java.awt.event.FocusEvent;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.Objects;
@@ -52,6 +54,8 @@ public class CaretImeSwitcher implements EditorFactoryListener {
     private static int diagBudget = 25;
     private static boolean recheckScheduled;
     private static boolean colorBroken;
+    private static boolean disposed;
+    private static final Key<FocusAdapter> FOCUS = Key.create("SmartInputLite.focus");
 
     /** 每个光标原本的样式，切回英文时还原。 */
     private static final Key<CaretVisualAttributes> ORIGINAL = Key.create("SmartInputLite.originalCaret");
@@ -79,7 +83,31 @@ public class CaretImeSwitcher implements EditorFactoryListener {
                 scheduleApply(e.getEditor());
             }
         }, plugin);
-        apply(editor, 0);
+        FocusAdapter listener = new FocusAdapter() {
+            @Override public void focusGained(FocusEvent e) { scheduleApply(editor); }
+            @Override public void focusLost(FocusEvent e) { Ime.shutdown(); }
+        };
+        editor.putUserData(FOCUS, listener);
+        editor.getContentComponent().addFocusListener(listener);
+        if (editor.getContentComponent().isFocusOwner()) scheduleApply(editor);
+    }
+
+    @Override
+    public void editorReleased(@NotNull EditorFactoryEvent event) {
+        detachFocus(event.getEditor());
+    }
+
+    private static void detachFocus(Editor editor) {
+        FocusAdapter listener = editor.getUserData(FOCUS);
+        if (listener != null) {
+            editor.getContentComponent().removeFocusListener(listener);
+            editor.putUserData(FOCUS, null);
+        }
+    }
+
+    private static boolean focused(Editor editor) {
+        return !disposed && !editor.isDisposed() && editor.getUserData(FOCUS) != null
+                && FocusGuard.ownsForeground(editor.getContentComponent());
     }
 
     /**
@@ -104,7 +132,7 @@ public class CaretImeSwitcher implements EditorFactoryListener {
         if (editor.isDisposed()) return;
         // 输入法正在打字（候选串还没上屏）：这时注入切换键会把候选串打断、顺手切回英文，
         // 用户看到的就是"我想打中文，插件硬把我掰成英文"。等这轮打完，下一个光标事件自然会重判。
-        if (isComposing(editor)) return;
+        if (!focused(editor) || isComposing(editor)) return;
         Project project = editor.getProject();
         if (project == null) return;
         // IDEA 2025.2 起访问编辑器/PSI 模型必须在 read action 里。
@@ -150,8 +178,7 @@ public class CaretImeSwitcher implements EditorFactoryListener {
         if (diagBudget > 0) {
             diagBudget--;
             LOG.info("Caret IME: " + vf.getExtension() + " offset=" + offset
-                    + " 语境=" + where.kind + " -> 目标=" + (target ? "中文" : "英文")
-                    + " | 本行=\"" + lineText(document, offset) + "\"");
+                    + " 语境=" + where.kind + " -> 目标=" + (target ? "中文" : "英文"));
         }
 
         // 用户在这处自己切过输入法，让位：不碰输入法，也不动光标色，等他离开这处再说
@@ -164,7 +191,10 @@ public class CaretImeSwitcher implements EditorFactoryListener {
             return;
         }
 
-        Ime.setChinese(target);
+        long stamp = document.getModificationStamp();
+        Ime.setChinese(target, () -> focused(editor) && !project.isDisposed()
+                && document.getModificationStamp() == stamp
+                && editor.getCaretModel().getOffset() == offset && !isComposing(editor));
         applyCaretColor(editor, target);
     }
 
@@ -310,23 +340,16 @@ public class CaretImeSwitcher implements EditorFactoryListener {
         return Objects.equals(a.getColor(), b.getColor()) && a.getWeight() == b.getWeight();
     }
 
-    /** 诊断用：光标所在行的内容。 */
-    private static String lineText(Document document, int offset) {
-        int at = Math.min(offset, document.getTextLength());
-        int line = document.getLineNumber(at);
-        String s = document.getCharsSequence()
-                .subSequence(document.getLineStartOffset(line), document.getLineEndOffset(line)).toString();
-        return s.length() > 40 ? s.substring(0, 40) + "…" : s;
-    }
-
     /**
      * 插件被禁用/卸载时调用（由 {@link CaretImeService} 的 dispose 触发）：
      * 把每个编辑器的光标颜色还原成插件接管前的样式，并清空插件级静态状态。
      * 挂掉的 caret listener 会随 service 的 disposable 一并释放，这里不用管。
      */
     static void disposeAll() {
+        disposed = true;
         for (Editor editor : EditorFactory.getInstance().getAllEditors()) {
             try {
+                detachFocus(editor);
                 restoreCaretColor(editor);
             } catch (Throwable ignored) {
                 // 清理阶段尽力而为，单个编辑器出错不影响其余
